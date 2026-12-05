@@ -173,3 +173,28 @@ def set_screw_flat_point(part: PartDocument, spec: FastenerSpec) -> None:
         hex_socket(part, s, t)
     with step(spec, "thread"):
         part.thread(-l, 0.0, p, d)
+
+
+@builder("ISO4032")
+def hex_nut(part: PartDocument, spec: FastenerSpec) -> None:
+    d, p = mm(spec.nominal_diameter), mm(spec.pitch)
+    s, m = mm(spec.dims["s"]), mm(spec.dims["m"])
+    minor = d - 2 * thread_depth(p)
+    with step(spec, "body"):
+        hex_prism(part, s, m)
+    with step(spec, "bore"):
+        with part.sketch(Plane.TOP) as sk:
+            sk.circle((0.0, 0.0), minor / 2)
+        part.cut(sk)
+    with step(spec, "corner chamfers"):
+        corner_chamfer(part, s, 0.0, -1)
+        corner_chamfer(part, s, -m, 1)
+    with step(spec, "thread"):
+        part.thread(-m - p, p, p, d, internal=True)
+
+
+@builder("ISO7089")
+def plain_washer(part: PartDocument, spec: FastenerSpec) -> None:
+    d1, d2, h = (mm(spec.dims[n]) for n in ("d1", "d2", "h"))
+    with step(spec, "body"):
+        revolved(part, [(d1 / 2, 0.0), (d2 / 2, 0.0), (d2 / 2, -h), (d1 / 2, -h)])

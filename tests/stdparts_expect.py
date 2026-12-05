@@ -144,3 +144,40 @@ def iso4026(spec) -> tuple[tuple[float, float, float], float]:
                             chamfered_radius(d, -l, 0.0, (d - dp) / 2, thread_depth(p)))
     )
     return (d, d, l), volume
+
+
+def iso4032(spec) -> tuple[tuple[float, float, float], float]:
+    d, p = spec.nominal_diameter, spec.pitch
+    s, m = spec.dims["s"], spec.dims["m"]
+    d1 = d - 2 * thread_depth(p)
+    volume = (
+        (hex_area(s) - math.pi * (d1 / 2) ** 2) * m
+        - 2 * hex_chamfer_loss(s)
+        - thread_loss(d, p, m, internal=True)
+    )
+    return (2 * s / SQ3, s, m), volume
+
+
+def iso7089(spec) -> tuple[tuple[float, float, float], float]:
+    d1, d2, h = spec.dims["d1"], spec.dims["d2"], spec.dims["h"]
+    return (d2, d2, h), math.pi / 4 * (d2 * d2 - d1 * d1) * h
+
+
+def iso8734(spec) -> tuple[tuple[float, float, float], float]:
+    d, l, c = spec.dims["d"], spec.length, spec.dims["c"]
+    r = d / 2
+    # The end radius equals c; its removed area is c^2 (1 - pi/4), centroid
+    # 0.2234 c in from the corner.
+    round_loss = 2 * math.pi * (r - 0.2234 * c) * c * c * (1 - math.pi / 4)
+    volume = math.pi * r * r * l - corner_loss(r, c) - round_loss
+    return (d, d, l), volume
+
+
+def iso1234(spec) -> tuple[tuple[float, float, float], float]:
+    dw, c, l = spec.dims["dw"], spec.dims["c"], spec.length
+    ring = c / 2 - dw / 4  # centerline radius of the eye
+    legs_top, legs_bottom = -c / 2 - ring, -c - l
+    legs = math.pi * (dw / 2) ** 2 * (legs_top - legs_bottom)
+    eye = 2 * math.pi**2 * ring * (dw / 4) ** 2
+    # The legs overlap the bottom of the eye by under 1 %; not subtracted.
+    return (c, dw, c + l), legs + eye

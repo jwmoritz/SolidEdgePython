@@ -139,3 +139,23 @@ def test_hex_head_screw(se: SolidEdge, std: StandardParts, text: str) -> None:
 @pytest.mark.parametrize("text", ["ISO4026 M8x12", "ISO4026 M5x5"])
 def test_set_screw(se: SolidEdge, std: StandardParts, text: str) -> None:
     check_built(se, std, text, expect.iso4026)
+
+
+@pytest.mark.parametrize("text", ["ISO4032 M8", "ISO4032 M3"])
+def test_hex_nut(se: SolidEdge, std: StandardParts, text: str) -> None:
+    check_built(se, std, text, expect.iso4032)
+
+
+@pytest.mark.parametrize("text", ["ISO7089 M8", "ISO7089 M24"])
+def test_washer(se: SolidEdge, std: StandardParts, text: str) -> None:
+    check_built(se, std, text, expect.iso7089)
+
+
+@pytest.mark.parametrize("text", ["ISO8734 6x20", "ISO8734 2x10"])
+def test_dowel_pin(se: SolidEdge, std: StandardParts, text: str) -> None:
+    check_built(se, std, text, expect.iso8734)
+
+
+@pytest.mark.parametrize("text", ["ISO1234 3.2x20", "ISO1234 8x63"])
+def test_split_pin(se: SolidEdge, std: StandardParts, text: str) -> None:
+    check_built(se, std, text, expect.iso1234)
