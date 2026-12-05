@@ -13,7 +13,7 @@ import warnings
 from collections.abc import Callable, Iterator, Sequence
 from typing import TYPE_CHECKING, Any
 
-from ..constants import FRONT_AXIAL_SIGN, Plane, Side
+from ..constants import FRONT_AXIAL_SIGN, RIGHT_AXIAL_SIGN, KeyPoint, Plane, Side
 from ..exceptions import SolidEdgeError, StandardPartBuildError
 from ..part import thread_depth
 from ..units import mm
@@ -198,3 +198,46 @@ def plain_washer(part: PartDocument, spec: FastenerSpec) -> None:
     d1, d2, h = (mm(spec.dims[n]) for n in ("d1", "d2", "h"))
     with step(spec, "body"):
         revolved(part, [(d1 / 2, 0.0), (d2 / 2, 0.0), (d2 / 2, -h), (d1 / 2, -h)])
+
+
+@builder("ISO8734")
+def dowel_pin(part: PartDocument, spec: FastenerSpec) -> None:
+    r, l, c = mm(spec.dims["d"]) / 2, mm(spec.length), mm(spec.dims["c"])
+    rr = c  # end radius
+    with step(spec, "body"):
+        with part.sketch(Plane.FRONT) as sk:
+            sk.axis_of_revolution(axial(0.0, 0.0), axial(0.0, -l))
+            chain = [(0.0, -l), (r - c, -l), (r, -l + c), (r, -rr)]
+            lines = [sk.line(axial(*a), axial(*b)) for a, b in zip(chain, chain[1:])]
+            # Sketch.arc is counter-clockwise from start to end in sketch
+            # coordinates; on a mirrored plane the (r, z) direction flips.
+            center, a, b = axial(r - rr, -rr), axial(r, -rr), axial(r - rr, 0.0)
+            if FRONT_AXIAL_SIGN > 0:
+                arc, arc_in, arc_out = sk.arc(center, a, b), KeyPoint.ARC_START, KeyPoint.ARC_END
+            else:
+                arc, arc_in, arc_out = sk.arc(center, b, a), KeyPoint.ARC_END, KeyPoint.ARC_START
+            top = sk.line(axial(r - rr, 0.0), axial(0.0, 0.0))
+            back = sk.line(axial(0.0, 0.0), axial(0.0, -l))
+            for first, second in zip(lines, lines[1:]):
+                sk.connect(first, KeyPoint.LINE_END, second, KeyPoint.LINE_START)
+            sk.connect(lines[-1], KeyPoint.LINE_END, arc, arc_in)
+            sk.connect(arc, arc_out, top, KeyPoint.LINE_START)
+            sk.connect(top, KeyPoint.LINE_END, back, KeyPoint.LINE_START)
+            sk.connect(back, KeyPoint.LINE_END, lines[0], KeyPoint.LINE_START)
+        part.revolve(sk)
+
+
+@builder("ISO1234")
+def split_pin(part: PartDocument, spec: FastenerSpec) -> None:
+    dw, c, l = mm(spec.dims["dw"]), mm(spec.dims["c"]), mm(spec.length)
+    ring = c / 2 - dw / 4  # centerline radius of the eye
+    zc = -c / 2  # center of the eye
+    legs_top, legs_bottom = zc - ring, -c - l
+    with step(spec, "legs"):
+        revolved(part, [(0.0, legs_top), (dw / 2, legs_top), (dw / 2, legs_bottom), (0.0, legs_bottom)])
+    with step(spec, "eye"):
+        with part.sketch(Plane.RIGHT) as sk:
+            y = RIGHT_AXIAL_SIGN
+            sk.axis_of_revolution((-c / 2, y * zc), (c / 2, y * zc))
+            sk.circle((0.0, y * (zc + ring)), dw / 4)
+        part.revolve(sk)
