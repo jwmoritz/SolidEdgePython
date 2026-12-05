@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pysolidedge"
+dynamic = ["version"]
+description = "Pythonic automation of Siemens Solid Edge over COM"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "pysolidedge contributors" }]
+keywords = ["solid edge", "cad", "com", "automation", "siemens", "pywin32"]
+dependencies = ["pywin32>=306; sys_platform == 'win32'"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Manufacturing",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Computer Aided Design (CAD)",
+    "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "build>=1.2"]
+
+[project.scripts]
+pysolidedge = "pysolidedge.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "pysolidedge.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+pysolidedge = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
