@@ -25,13 +25,13 @@ Spec: `docs/superpowers/specs/2026-12-05-standard-parts-design.md`.
 
 ## Before You Start
 
-On the dev machine (checked 2026-12-05), `pysolidedge` is installed in editable mode from **another folder**, `C:\Projects\PythonToSolidEdge`. So `python -m pytest` in this repo imports that folder's code, not this repo's `src\`. Check before Task 1:
+`pysolidedge` must be installed in editable mode from **this** repo (re-pointed from `C:\Projects\PythonToSolidEdge` on 2026-12-05). Check before Task 1:
 
 ```powershell
 python -c "import pysolidedge; print(pysolidedge.__file__)"
 ```
 
-If the path isn't under this repo's `src\pysolidedge`, stop and ask the user which fix they want. Either re-point the install with `pip install -e ".[dev]"` from this repo, or add `pythonpath = ["src"]` under `[tool.pytest.ini_options]` in `pyproject.toml`. Don't change their environment without asking.
+The path must be under this repo's `src\pysolidedge`. If it isn't, run `pip install -e ".[dev]"` from this repo.
 
 ## File Structure
 
