@@ -1,15 +1,22 @@
 """Built-in models of ISO standard parts.
 
 Geometry convention: the part axis is model Z, the top face of the part lies on
-``Plane.TOP`` (z = 0) and the part extends toward -Z.
+``Plane.TOP`` (z = 0) and the part extends toward -Z. Revolved profiles are
+given as (radius, z) points in meters and drawn on ``Plane.FRONT``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import TYPE_CHECKING
+import contextlib
+import math
+import warnings
+from collections.abc import Callable, Iterator, Sequence
+from typing import TYPE_CHECKING, Any
 
-from ..exceptions import StandardPartBuildError
+from ..constants import FRONT_AXIAL_SIGN, Plane, Side
+from ..exceptions import SolidEdgeError, StandardPartBuildError
+from ..part import thread_depth
+from ..units import mm
 
 if TYPE_CHECKING:
     from ..part import PartDocument
@@ -18,6 +25,10 @@ if TYPE_CHECKING:
 #: Bump when a builder change alters geometry. Version N > 1 writes <stem>_vN.par.
 BUILDER_VERSION = 1
 
+TAN30 = math.tan(math.radians(30))
+SQ3 = math.sqrt(3)
+
+Point2D = tuple[float, float]
 Builder = Callable[["PartDocument", "FastenerSpec"], None]
 BUILDERS: dict[str, Builder] = {}
 
@@ -38,3 +49,94 @@ def build(part: PartDocument, spec: FastenerSpec) -> None:
     if func is None:
         raise StandardPartBuildError(spec, "builder", "no built-in builder for this standard")
     func(part, spec)
+
+
+@contextlib.contextmanager
+def step(spec: FastenerSpec, feature: str) -> Iterator[None]:
+    """Turn a failure inside the block into StandardPartBuildError(spec, feature)."""
+    try:
+        yield
+    except StandardPartBuildError:
+        raise
+    except (SolidEdgeError, ValueError) as exc:
+        raise StandardPartBuildError(spec, feature, str(exc)) from exc
+
+
+# ------------------------------------------------------------------ geometry
+def axial(r: float, z: float, sign: int = FRONT_AXIAL_SIGN) -> Point2D:
+    """A (radius, z) point in the FRONT plane's sketch coordinates."""
+    return (r, sign * z)
+
+
+def revolved(part: PartDocument, points_rz: Sequence[Point2D], *, cut: bool = False) -> Any:
+    """Revolve a closed (radius, z) polygon 360 degrees about the model Z axis."""
+    zs = [z for _, z in points_rz]
+    with part.sketch(Plane.FRONT) as sk:
+        sk.axis_of_revolution(axial(0.0, max(zs)), axial(0.0, min(zs)))
+        sk.polyline([axial(r, z) for r, z in points_rz])
+    return part.revolve_cut(sk) if cut else part.revolve(sk)
+
+
+def hex_prism(part: PartDocument, across_flats: float, height: float) -> Any:
+    """Hexagon on the TOP plane, extruded from z = 0 down to z = -height."""
+    with part.sketch(Plane.TOP) as sk:
+        sk.polygon((0.0, 0.0), across_flats / SQ3, 6)
+    return part.extrude(sk, height, side=Side.LEFT)
+
+
+def hex_socket(part: PartDocument, across_flats: float, depth: float) -> None:
+    """Hex socket from the top face down to ``depth``, with a 118-degree drill point."""
+    with part.sketch(Plane.TOP) as sk:
+        sk.polygon((0.0, 0.0), across_flats / SQ3, 6)
+    part.cut(sk, depth, side=Side.LEFT)
+    rc = across_flats / SQ3
+    cone = rc / math.tan(math.radians(59))
+    revolved(part, [(0.0, -depth), (rc, -depth), (0.0, -depth - cone)], cut=True)
+
+
+def corner_chamfer(part: PartDocument, across_flats: float, z_face: float, toward: int) -> None:
+    """30-degree chamfer on the corners of a hex face at ``z_face``.
+
+    ``toward`` is the direction of the body from the face: -1 for a top face,
+    +1 for a bottom face.
+    """
+    r1 = 0.95 * across_flats / 2
+    r2 = across_flats / SQ3 + mm(0.5)
+    dz = (r2 - r1) * TAN30
+    revolved(part, [(r1, z_face), (r2, z_face), (r2, z_face + toward * dz)], cut=True)
+
+
+# ------------------------------------------------------------------ metadata
+def apply_metadata(se: Any, part: PartDocument, spec: FastenerSpec) -> None:
+    """Title, custom properties and steel material."""
+    part.properties.summary["Title"] = spec.title
+    custom = part.properties.custom
+    custom["Standard"] = spec.standard_label
+    custom["Size"] = spec.size
+    if spec.length is not None:
+        custom["Length"] = f"{spec.length:g} mm"
+    custom["pysolidedge.stdparts.version"] = BUILDER_VERSION
+    part.properties.save()
+    try:
+        table = se.com.GetMaterialTable()
+        table.ApplyMaterial(part.com, "Steel")
+    except Exception as exc:  # noqa: BLE001 - the material library differs per site
+        warnings.warn(f"Could not assign material 'Steel' to {spec.stem}: {exc}", stacklevel=2)
+
+
+# ------------------------------------------------------------------ builders
+@builder("ISO4762")
+def socket_head_cap_screw(part: PartDocument, spec: FastenerSpec) -> None:
+    d, p, l = mm(spec.nominal_diameter), mm(spec.pitch), mm(spec.length)
+    dk, k, s, t, b = (mm(spec.dims[n]) for n in ("dk", "k", "s", "t", "b"))
+    ch = thread_depth(p)
+    tip = -k - l
+    with step(spec, "head and shank"):
+        revolved(part, [
+            (0.0, 0.0), (dk / 2, 0.0), (dk / 2, -k), (d / 2, -k),
+            (d / 2, tip + ch), (d / 2 - ch, tip), (0.0, tip),
+        ])
+    with step(spec, "hex socket"):
+        hex_socket(part, s, t)
+    with step(spec, "thread"):
+        part.thread(tip, min(tip + min(b, l), -k - p), p, d)

@@ -9,12 +9,16 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
 from pysolidedge import Plane, Side, SolidEdge, constants
 from pysolidedge.part import thread_depth
+from pysolidedge.stdparts import StandardParts, parse
 from pysolidedge.units import mm
+
+from . import stdparts_expect as expect
 
 pytestmark = [
     pytest.mark.solidedge,
@@ -95,3 +99,33 @@ def test_thread_is_right_handed(se: SolidEdge) -> None:
         assert math.degrees(math.atan2(y, x)) == pytest.approx(90, abs=1)
     finally:
         part.close()
+
+
+@pytest.fixture(scope="module")
+def std(se: SolidEdge, tmp_path_factory: pytest.TempPathFactory) -> StandardParts:
+    return se.standard_parts(project=tmp_path_factory.mktemp("project"))
+
+
+def check_built(se: SolidEdge, std: StandardParts, text: str, expected) -> Path:
+    spec = parse(text)
+    envelope, volume = expected(spec)
+    path = std.get(spec, source="builtin")
+    assert path == std.folder / f"{spec.stem}.par"
+    part = se.open(path)
+    try:
+        assert sorted(part.bounding_box().size) == pytest.approx(
+            sorted(mm(v) for v in envelope), abs=mm(0.01)
+        )
+        assert part.physical_properties(density=7850).volume == pytest.approx(
+            volume * 1e-9, rel=0.03
+        )
+        assert part.properties.custom["Standard"] == spec.standard_label
+        assert part.properties.summary["Title"] == spec.title
+    finally:
+        part.close()
+    return path
+
+
+@pytest.mark.parametrize("text", ["ISO4762 M8x30", "ISO4762 M8x60", "ISO4762 M2x10"])
+def test_socket_head_cap_screw(se: SolidEdge, std: StandardParts, text: str) -> None:
+    check_built(se, std, text, expect.iso4762)
