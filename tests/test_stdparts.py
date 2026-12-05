@@ -354,8 +354,41 @@ def test_build_rejects_unregistered_standard() -> None:
         builders.BUILDERS.update(saved)
 
 
-def test_library_stub_is_unavailable() -> None:
-    assert providers.LibraryProvider().available() is False
+class FakePFCOM:
+    def __init__(self, db_name=None, db_server="") -> None:
+        self.DBName = db_name
+        self.DBServer = db_server
+
+
+def test_library_unavailable_without_database() -> None:
+    lib = providers.LibraryProvider(dispatch=lambda prog_id: FakePFCOM())
+    assert lib.available() is False
+
+
+def test_library_available_with_database() -> None:
+    seen: list[str] = []
+
+    def dispatch(prog_id: str) -> FakePFCOM:
+        seen.append(prog_id)
+        return FakePFCOM(db_name="SEStdParts")
+
+    lib = providers.LibraryProvider(dispatch=dispatch)
+    assert lib.available() is True
+    assert lib.available() is True
+    assert seen == ["CADTeam.SMAP.PFCOM.PFCOM"]  # detected once
+
+
+def test_library_unavailable_when_com_class_missing() -> None:
+    def dispatch(prog_id: str) -> None:
+        raise OSError("Invalid class string")
+
+    assert providers.LibraryProvider(dispatch=dispatch).available() is False
+
+
+def test_library_find_and_make_are_not_implemented_yet(tmp_path: Path) -> None:
+    lib = providers.LibraryProvider(dispatch=lambda prog_id: FakePFCOM(db_name="x"))
+    assert lib.find(ISO4032("M8")) is None
+    assert lib.make(ISO4032("M8"), tmp_path) is None
 
 
 # -------------------------------------------------------------------- thread

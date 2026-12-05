@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -28,13 +29,40 @@ def file_name(spec: FastenerSpec, version: int = builders.BUILDER_VERSION) -> st
     return f"{spec.stem}.par" if version == 1 else f"{spec.stem}_v{version}.par"
 
 
+def _dispatch(prog_id: str) -> Any:
+    from .. import _com
+
+    _com.require_pywin32()
+    return _com.win32com.client.Dispatch(prog_id)
+
+
 class LibraryProvider:
-    """The Siemens Solid Edge Standard Parts library (stub; see Task 9)."""
+    """The Siemens Solid Edge Standard Parts library.
+
+    v1 detects whether the library has a configured parts database. Looking a
+    spec up (``SelectFromAppDB``) and generating it (``GeneratePart``) need a
+    machine with a configured database and are not implemented yet, so
+    ``find`` and ``make`` return None.
+    """
 
     name = "library"
+    PROG_ID = "CADTeam.SMAP.PFCOM.PFCOM"
+
+    def __init__(self, dispatch: Callable[[str], Any] | None = None) -> None:
+        self._dispatch = dispatch or _dispatch
+        self._available: bool | None = None
 
     def available(self) -> bool:
-        return False
+        if self._available is None:
+            self._available = self._detect()
+        return self._available
+
+    def _detect(self) -> bool:
+        try:
+            pf = self._dispatch(self.PROG_ID)
+            return bool(pf.DBName) or bool(pf.DBServer)
+        except Exception:  # noqa: BLE001 - any failure means "not available"
+            return False
 
     def find(self, spec: FastenerSpec) -> Path | None:
         return None
