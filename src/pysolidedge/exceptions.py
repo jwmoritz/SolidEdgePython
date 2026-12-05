@@ -38,3 +38,28 @@ class ProfileError(SolidEdgeError):
 
 class FeatureError(SolidEdgeError):
     """Solid Edge failed to create or edit a feature."""
+
+
+class StandardPartError(SolidEdgeError):
+    """A standard part could not be resolved, found or built."""
+
+
+class UnknownStandardError(StandardPartError):
+    """A spec names a standard pysolidedge does not know."""
+
+
+class InvalidSizeError(StandardPartError):
+    """A size or length is not listed for the standard."""
+
+
+class StandardPartBuildError(StandardPartError):
+    """A built-in builder failed; the unsaved part was closed."""
+
+    def __init__(self, spec: object, feature: str, detail: str = "") -> None:
+        title = getattr(spec, "title", repr(spec))
+        message = f"Building {title} failed at {feature}"
+        if detail:
+            message += f": {detail}"
+        super().__init__(message)
+        self.spec = spec
+        self.feature = feature

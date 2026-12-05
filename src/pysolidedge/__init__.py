@@ -31,9 +31,13 @@ from .draft import DraftDocument, Sheet
 from .exceptions import (
     DocumentError,
     FeatureError,
+    InvalidSizeError,
     NotConnectedError,
     ProfileError,
     SolidEdgeError,
+    StandardPartBuildError,
+    StandardPartError,
+    UnknownStandardError,
 )
 from .part import BoundingBox, PartDocument, PhysicalProperties, SheetMetalDocument, Sketch
 
@@ -47,6 +51,7 @@ __all__ = [
     "DocumentType",
     "DraftDocument",
     "FeatureError",
+    "InvalidSizeError",
     "ModelingMode",
     "NotConnectedError",
     "Occurrence",
@@ -60,8 +65,11 @@ __all__ = [
     "Sketch",
     "SolidEdge",
     "SolidEdgeError",
+    "StandardPartBuildError",
+    "StandardPartError",
     "TopologyQuery",
     "Transform",
+    "UnknownStandardError",
     "ViewOrientation",
     "com_thread",
 ]
