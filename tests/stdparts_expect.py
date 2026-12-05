@@ -31,6 +31,44 @@ def thread_loss(d: float, p: float, length: float, *, internal: bool = False) ->
     return 2 * math.pi * rbar * area / p * length
 
 
+def thread_loss_along(d: float, p: float, z0: float, z1: float, radius, n: int = 400) -> float:
+    """External groove loss from z0 to z1 where the part's outer radius is ``radius(z)``.
+
+    Where a chamfer has already removed part of the groove zone, only the groove
+    material still inside the part counts (numeric integration).
+    """
+    h = thread_depth(p)
+    r1, a, b = d / 2 - h, p / 4, 7 * p / 8
+    dz = (z1 - z0) / n
+    total = 0.0
+    for i in range(n):
+        outer = min(radius(z0 + (i + 0.5) * dz), d / 2)
+        if outer <= r1:
+            continue
+        steps = 60
+        dr = (outer - r1) / steps
+        ring = sum(
+            2 * math.pi * (r1 + (k + 0.5) * dr) * (a + (b - a) * (k + 0.5) * dr / h) * dr
+            for k in range(steps)
+        )
+        total += ring / p * dz
+    return total
+
+
+def chamfered_radius(d: float, bottom: float, top: float, bottom_chamfer: float,
+                     top_chamfer: float = 0.0):
+    """Outer radius along a shank from ``bottom`` to ``top`` with 45-degree end chamfers."""
+
+    def radius(z: float) -> float:
+        if z < bottom + bottom_chamfer:
+            return d / 2 - (bottom + bottom_chamfer - z)
+        if z > top - top_chamfer:
+            return d / 2 - (z - (top - top_chamfer))
+        return d / 2
+
+    return radius
+
+
 def corner_loss(r: float, c: float) -> float:
     """45-degree chamfer with legs ``c`` on an outer corner at radius ``r``."""
     return 2 * math.pi * (r - c / 3) * c * c / 2
@@ -74,6 +112,35 @@ def iso4762(spec) -> tuple[tuple[float, float, float], float]:
         + math.pi * (d / 2) ** 2 * l
         - corner_loss(d / 2, thread_depth(p))
         - socket_loss(s, t)
-        - thread_loss(d, p, thread_len)
+        - thread_loss_along(d, p, tip, tip + thread_len,
+                            chamfered_radius(d, tip, -k, thread_depth(p)))
     )
     return (dk, dk, k + l), volume
+
+
+def iso4017(spec) -> tuple[tuple[float, float, float], float]:
+    d, p, l = spec.nominal_diameter, spec.pitch, spec.length
+    s, k = spec.dims["s"], spec.dims["k"]
+    volume = (
+        hex_area(s) * k
+        - hex_chamfer_loss(s)
+        + math.pi * (d / 2) ** 2 * l
+        - corner_loss(d / 2, thread_depth(p))
+        - thread_loss_along(d, p, -k - l, -k - p,
+                            chamfered_radius(d, -k - l, -k, thread_depth(p)))
+    )
+    return (2 * s / SQ3, s, k + l), volume
+
+
+def iso4026(spec) -> tuple[tuple[float, float, float], float]:
+    d, p, l = spec.nominal_diameter, spec.pitch, spec.length
+    s, t, dp = spec.dims["s"], spec.dims["t"], spec.dims["dp"]
+    volume = (
+        math.pi * (d / 2) ** 2 * l
+        - corner_loss(d / 2, thread_depth(p))
+        - corner_loss(d / 2, (d - dp) / 2)
+        - socket_loss(s, t)
+        - thread_loss_along(d, p, -l, 0.0,
+                            chamfered_radius(d, -l, 0.0, (d - dp) / 2, thread_depth(p)))
+    )
+    return (d, d, l), volume

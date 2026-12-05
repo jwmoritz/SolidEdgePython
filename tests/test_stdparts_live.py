@@ -129,3 +129,13 @@ def check_built(se: SolidEdge, std: StandardParts, text: str, expected) -> Path:
 @pytest.mark.parametrize("text", ["ISO4762 M8x30", "ISO4762 M8x60", "ISO4762 M2x10"])
 def test_socket_head_cap_screw(se: SolidEdge, std: StandardParts, text: str) -> None:
     check_built(se, std, text, expect.iso4762)
+
+
+@pytest.mark.parametrize("text", ["ISO4017 M8x30", "ISO4017 M12x50"])
+def test_hex_head_screw(se: SolidEdge, std: StandardParts, text: str) -> None:
+    check_built(se, std, text, expect.iso4017)
+
+
+@pytest.mark.parametrize("text", ["ISO4026 M8x12", "ISO4026 M5x5"])
+def test_set_screw(se: SolidEdge, std: StandardParts, text: str) -> None:
+    check_built(se, std, text, expect.iso4026)

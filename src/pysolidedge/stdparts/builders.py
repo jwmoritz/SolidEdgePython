@@ -140,3 +140,36 @@ def socket_head_cap_screw(part: PartDocument, spec: FastenerSpec) -> None:
         hex_socket(part, s, t)
     with step(spec, "thread"):
         part.thread(tip, min(tip + min(b, l), -k - p), p, d)
+
+
+@builder("ISO4017")
+def hex_head_screw(part: PartDocument, spec: FastenerSpec) -> None:
+    d, p, l = mm(spec.nominal_diameter), mm(spec.pitch), mm(spec.length)
+    s, k = mm(spec.dims["s"]), mm(spec.dims["k"])
+    ch = thread_depth(p)
+    tip = -k - l
+    with step(spec, "head"):
+        hex_prism(part, s, k)
+    with step(spec, "head chamfer"):
+        corner_chamfer(part, s, 0.0, -1)
+    with step(spec, "shank"):
+        revolved(part, [(0.0, -k), (d / 2, -k), (d / 2, tip + ch), (d / 2 - ch, tip), (0.0, tip)])
+    with step(spec, "thread"):
+        part.thread(tip, -k - p, p, d)
+
+
+@builder("ISO4026")
+def set_screw_flat_point(part: PartDocument, spec: FastenerSpec) -> None:
+    d, p, l = mm(spec.nominal_diameter), mm(spec.pitch), mm(spec.length)
+    s, t, dp = mm(spec.dims["s"]), mm(spec.dims["t"]), mm(spec.dims["dp"])
+    ch = thread_depth(p)
+    q = (d - dp) / 2
+    with step(spec, "body"):
+        revolved(part, [
+            (0.0, 0.0), (d / 2 - ch, 0.0), (d / 2, -ch),
+            (d / 2, -l + q), (dp / 2, -l), (0.0, -l),
+        ])
+    with step(spec, "hex socket"):
+        hex_socket(part, s, t)
+    with step(spec, "thread"):
+        part.thread(-l, 0.0, p, d)
