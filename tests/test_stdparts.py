@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
 
 import pytest
 
+from pysolidedge.constants import FRONT_AXIAL_SIGN, FeatureProperty, Plane, Side
 from pysolidedge.exceptions import (
     InvalidSizeError,
     SolidEdgeError,
@@ -14,6 +16,7 @@ from pysolidedge.exceptions import (
     StandardPartError,
     UnknownStandardError,
 )
+from pysolidedge.part import PartDocument, Sketch, thread_depth
 from pysolidedge.stdparts import (
     ISO1234,
     ISO4032,
@@ -26,6 +29,9 @@ from pysolidedge.stdparts import (
     specs,
     tables,
 )
+
+from .fakes import Recorder
+from .test_unit import FakeFeature, FakePart, FakeProfile
 
 FASTENER_TABLES = {
     "ISO4762": tables.ISO4762,
@@ -350,3 +356,85 @@ def test_build_rejects_unregistered_standard() -> None:
 
 def test_library_stub_is_unavailable() -> None:
     assert providers.LibraryProvider().available() is False
+
+
+# -------------------------------------------------------------------- thread
+def threaded_part(monkeypatch: pytest.MonkeyPatch) -> tuple[PartDocument, FakePart, list]:
+    raw = FakePart()
+    raw.Models.items.append(raw.model)
+    raw.model.HelixCutouts = Recorder("helix", {"AddFinite": FakeFeature("helix")})
+    made: list[tuple[Plane, Sketch]] = []
+
+    def fake_sketch(self: PartDocument, plane: Plane = Plane.TOP) -> Sketch:
+        sketch = Sketch(FakeProfile(), None)
+        made.append((plane, sketch))
+        return sketch
+
+    monkeypatch.setattr(PartDocument, "sketch", fake_sketch)
+    return PartDocument(raw), raw, made
+
+
+def profile_points(sketch: Sketch) -> list[tuple[float, float]]:
+    """Start points of the profile's lines, excluding the axis (the first line)."""
+    lines = sketch.com.Lines2d.calls[1:]
+    return [(args[0], args[1] * FRONT_AXIAL_SIGN) for _, args in lines]
+
+
+def test_thread_calls_helix_cutout(monkeypatch: pytest.MonkeyPatch) -> None:
+    part, raw, made = threaded_part(monkeypatch)
+    pitch, d = 0.00125, 0.008
+    assert part.thread(-0.04, -0.01, pitch, d) == "helix"
+    (plane, sketch), = made
+    assert plane == Plane.FRONT
+    name, args = raw.model.HelixCutouts.calls[0]
+    assert name == "AddFinite"
+    axis, start, count, sections, side, height, p, turns, direction = args
+    assert axis == "ref-axis" and start == FeatureProperty.START and count == 1
+    assert len(sections) == 1 and side == Side.RIGHT and direction == Side.RIGHT
+    assert height == pytest.approx(0.03) and p == pitch
+    assert turns == pytest.approx(0.03 / pitch)
+
+
+def test_external_thread_profile_is_iso_68_groove(monkeypatch: pytest.MonkeyPatch) -> None:
+    part, _, made = threaded_part(monkeypatch)
+    pitch, d = 0.001, 0.008
+    part.thread(-0.02, 0.0, pitch, d)
+    points = profile_points(made[0][1])
+    radii = sorted({round(r, 9) for r, _ in points})
+    assert radii == [round(d / 2 - thread_depth(pitch), 9), round(d / 2 + 0.1 * pitch, 9)]
+    inner = sorted(z for r, z in points if math.isclose(r, radii[0], abs_tol=1e-9))
+    outer = sorted(z for r, z in points if math.isclose(r, radii[1], abs_tol=1e-9))
+    assert inner[1] - inner[0] == pytest.approx(pitch / 4)
+    assert outer[1] - outer[0] == pytest.approx(7 * pitch / 8 + 0.2 * pitch * math.tan(math.radians(30)))
+    assert sum(inner) / 2 == pytest.approx(-0.02)  # profile centered on the start
+
+
+def test_internal_thread_profile_points_outward(monkeypatch: pytest.MonkeyPatch) -> None:
+    part, _, made = threaded_part(monkeypatch)
+    pitch, d = 0.001, 0.008
+    part.thread(-0.01, 0.001, pitch, d, internal=True)
+    points = profile_points(made[0][1])
+    radii = sorted({round(r, 9) for r, _ in points})
+    assert radii == [round(d / 2 - thread_depth(pitch) - 0.1 * pitch, 9), round(d / 2, 9)]
+    outer = sorted(z for r, z in points if math.isclose(r, radii[1], abs_tol=1e-9))
+    assert outer[1] - outer[0] == pytest.approx(pitch / 8)
+
+
+def test_thread_validates_arguments(monkeypatch: pytest.MonkeyPatch) -> None:
+    part, _, _ = threaded_part(monkeypatch)
+    with pytest.raises(ValueError, match="end"):
+        part.thread(0.0, -0.01, 0.001, 0.008)
+    with pytest.raises(ValueError, match="pitch"):
+        part.thread(-0.01, 0.0, 0.0, 0.008)
+
+
+def test_bounding_box_uses_exact_range() -> None:
+    """GetRange is loose around helical (thread) faces; GetExactRange is tight."""
+    raw = FakePart()
+    raw.Models.items.append(raw.model)
+    raw.model.Body = Recorder("body", {
+        "GetRange": lambda lo, hi: ((0, 0, -0.0305), (1, 1, 0)),
+        "GetExactRange": lambda lo, hi: ((0, 0, -0.03), (1, 1, 0)),
+    })
+    box = PartDocument(raw).bounding_box()
+    assert box.min == (0, 0, -0.03)

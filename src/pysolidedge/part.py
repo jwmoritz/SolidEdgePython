@@ -14,7 +14,9 @@ from typing import Any
 
 from ._com import ComError, ComObject, call, com_list, iterate, unwrap
 from .constants import (
+    FRONT_AXIAL_SIGN,
     PROFILE_STATUS_VALID,
+    FeatureProperty,
     FeatureStatus,
     KeyPoint,
     ModelingMode,
@@ -346,6 +348,57 @@ class PartDocument(Document):
         return _checked(call(chamfers.AddEqualSetback, len(edge_list), edge_list, setback,
                              context="Creating chamfer"), "chamfer")
 
+    def thread(
+        self,
+        start: float,
+        end: float,
+        pitch: float,
+        major_diameter: float,
+        *,
+        internal: bool = False,
+    ) -> Any:
+        """Cut a right-hand ISO 68-1 thread along the model Z axis from ``start`` to ``end``.
+
+        External threads cut a groove into a shaft of ``major_diameter``;
+        ``internal=True`` cuts outward from a bore of the minor diameter. The
+        groove profile is drawn on the FRONT plane, centered on ``start``.
+        """
+        self._require_body("thread")
+        _positive(pitch, "pitch")
+        _positive(major_diameter, "major_diameter")
+        if end <= start:
+            raise ValueError(f"end ({end!r}) must be above start ({start!r})")
+        depth = thread_depth(pitch)
+        over = 0.1 * pitch  # reach past the surface so no face is left coincident
+        flare = 2 * over * math.tan(math.radians(30))
+        r_major = major_diameter / 2
+        if internal:
+            narrow_r, narrow_w = r_major, pitch / 8
+            wide_r, wide_w = r_major - depth - over, 3 * pitch / 4 + flare
+        else:
+            narrow_r, narrow_w = r_major - depth, pitch / 4
+            wide_r, wide_w = r_major + over, 7 * pitch / 8 + flare
+
+        def pt(r: float, z: float) -> Point2D:
+            return (r, FRONT_AXIAL_SIGN * z)
+
+        with self.sketch(Plane.FRONT) as sk:
+            sk.axis_of_revolution(pt(0.0, start), pt(0.0, end))
+            sk.polyline([
+                pt(narrow_r, start - narrow_w / 2),
+                pt(narrow_r, start + narrow_w / 2),
+                pt(wide_r, start + wide_w / 2),
+                pt(wide_r, start - wide_w / 2),
+            ])
+        height = end - start
+        cutouts = call(lambda: self.model.HelixCutouts)
+        return _checked(
+            call(cutouts.AddFinite, sk.axis, int(FeatureProperty.START), 1,
+                 com_list([sk._ready()]), int(Side.RIGHT), height, pitch,
+                 height / pitch, int(Side.RIGHT), context="Creating thread"),
+            "thread",
+        )
+
     # ------------------------------------------------------------- topology
     def edges(self, query: TopologyQuery = TopologyQuery.ALL) -> list[Any]:
         return list(iterate(call(self.body.Edges, int(query), context="Querying edges")))
@@ -354,8 +407,13 @@ class PartDocument(Document):
         return list(iterate(call(self.body.Faces, int(query), context="Querying faces")))
 
     def bounding_box(self) -> BoundingBox:
-        """Axis-aligned box around the body (meters)."""
-        low, high = call(self.body.GetRange, [0.0] * 3, [0.0] * 3, context="Reading body range")
+        """Tight axis-aligned box around the body (meters).
+
+        Uses ``GetExactRange``: ``GetRange`` is only an estimate and can be
+        too large around spline faces such as helical threads.
+        """
+        low, high = call(self.body.GetExactRange, [0.0] * 3, [0.0] * 3,
+                         context="Reading body range")
         return BoundingBox(tuple(low), tuple(high))  # type: ignore[arg-type]
 
     def physical_properties(self, density: float = 7850.0, accuracy: float = 0.001) -> PhysicalProperties:
@@ -396,6 +454,11 @@ def _signed_area(points: Sequence[Point2D]) -> float:
     )
 
 
+def thread_depth(pitch: float) -> float:
+    """ISO 68-1 basic thread depth 5H/8, with H = sqrt(3)/2 * pitch."""
+    return 5 * math.sqrt(3) / 16 * pitch
+
+
 def feature_status(feature: Any) -> FeatureStatus:
     """Status of a feature. Solid Edge raises on ``Status`` for some failed features."""
     try:
@@ -417,6 +480,7 @@ _FAILURE_HINTS = {
     "revolve_cut": "Check that the axis does not cross the profile and it overlaps the body.",
     "round": "The edges may be gone already or the radius too large.",
     "chamfer": "The edges may be gone already or the setback too large.",
+    "thread": "Check that the thread lies on the body and the pitch suits the diameter.",
 }
 
 
@@ -450,4 +514,5 @@ __all__ = [
     "Sketch",
     "edge_endpoints",
     "is_parallel_to_z",
+    "thread_depth",
 ]

@@ -1521,15 +1521,9 @@ Run: `$env:PYSOLIDEDGE_LIVE = "1"; python -m pytest tests/test_stdparts_live.py 
 Expected: PASS.
 If it fails with `FeatureError: thread() failed`, change the `ProfileSide` argument (the 5th `AddFinite` argument) from `Side.RIGHT` to `Side.LEFT`, update the `side` assertion in `test_thread_calls_helix_cutout`, and re-run both test files.
 
-- [ ] **Step 10: Check handedness by eye**
+- [ ] **Step 10: Check handedness and the bounding box**
 
-Run:
-
-```powershell
-$env:PYSOLIDEDGE_LIVE = "1"; python -c "from pysolidedge import SolidEdge, Plane, constants as c; from pysolidedge.units import mm; se = SolidEdge.connect(); p = se.new_part(); s = c.FRONT_AXIAL_SIGN; sk = p.sketch(Plane.FRONT); sk.axis_of_revolution((0, 0), (0, s * -mm(30))); sk.polyline([(0, 0), (mm(4), 0), (mm(4), s * -mm(30)), (0, s * -mm(30))]); p.revolve(sk); p.thread(-mm(30), -mm(10), mm(3), mm(8))"
-```
-
-In the open Solid Edge window, look at the rod from the front (Z up). Right-hand thread: the visible groove lines rise from left to right on the near side. If they fall from left to right, change the last `AddFinite` argument (`HelixDir`) from `Side.RIGHT` to `Side.LEFT`, update `direction` in `test_thread_calls_helix_cutout`, and re-run the unit tests. Close the test part without saving. This step uses `connect()`, so it doesn't quit your session.
+Done during implementation. `tests/test_stdparts_live.py::test_thread_is_right_handed` cuts 16.25 turns from +X and asserts that the groove ends at +Y (a right-hand helix), so no by-eye check is needed. The live thread test also showed that `Body.GetRange` is 0.5 mm too loose around helical faces, so `PartDocument.bounding_box()` now uses `GetExactRange` (with the unit test `test_bounding_box_uses_exact_range`).
 
 - [ ] **Step 11: Commit**
 

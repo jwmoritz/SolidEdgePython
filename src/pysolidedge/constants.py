@@ -72,6 +72,15 @@ class FeatureProperty(IntEnum):
     FROM_TO = 15
     THROUGH_ALL = 16
     THREE_SIXTY = 17
+    START = 29  # igStart: helix starts at the axis start point
+    END = 30  # igEnd
+
+
+#: Model-Z direction of a sketch's +y axis on the FRONT (XZ) and RIGHT (YZ)
+#: reference planes: +1 when sketch y points along +Z. Measured by
+#: tests/test_stdparts_live.py::test_axial_signs on Solid Edge 2025.
+FRONT_AXIAL_SIGN = 1
+RIGHT_AXIAL_SIGN = 1
 
 
 class ProfileValidation(IntEnum):
