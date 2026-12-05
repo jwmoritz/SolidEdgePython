@@ -17,7 +17,7 @@ threads, and caches them in the project folder.
 | Sources | Both: Siemens Standard Parts library and a built-in builder, behind one API |
 | Precedence | Library first; built-in fallback. `source="library"` / `"builtin"` forces one |
 | Families (v1) | ISO 4762 socket head cap screw, ISO 4017 hex bolt (full thread), ISO 4026 set screw (flat point), ISO 4032 hex nut, ISO 7089 flat washer, ISO 8734 dowel pin, ISO 1234 cotter pin |
-| Thread standard | Metric ISO coarse only, M2–M24 (pins and washers by nominal diameter) |
+| Thread standard | Metric ISO coarse only, preferred sizes M2, M2.5, M3, M4, M5, M6, M8, M10, M12, M16, M20, M24. Dowel pins d 2–20 mm, cotter pins d 1.6–13 mm |
 | Built-in geometry detail | Modeled helical thread (ISO 68-1 basic profile) |
 | Storage | Per-project cache: `<project>\stdparts\<stem>.par` |
 | Architecture | Spec objects + provider protocol + resolver (Approach 1) |
@@ -39,8 +39,11 @@ New subpackage `src/pysolidedge/stdparts/`:
 
 Changes to existing modules:
 
-- `part.py`: new `PartDocument.thread(axis_start, axis_end, pitch, major_d, *, internal=False)`
-  creating a helical cutout with an ISO 68-1 profile.
+- `part.py`: new `PartDocument.thread(start, end, pitch, major_diameter, *, internal=False)`
+  creating a helical cutout with an ISO 68-1 profile. The thread axis is the
+  part's Z axis; `start` and `end` are Z coordinates in meters.
+- `constants.py`: `FeatureProperty.START = 29`, `FeatureProperty.END = 30`
+  (read from the SE 2025 type library), used as the helix `AxisStart`.
 - `application.py`: `SolidEdge.standard_parts(project=...) -> StandardParts`.
 - `exceptions.py`: `UnknownStandardError`, `InvalidSizeError`, `StandardPartBuildError`.
 
@@ -82,6 +85,12 @@ class Provider(Protocol):
 
 ## Built-in builders
 
+Geometry convention: the part axis is model Z. The top face of the part (screw
+head top, nut top, pin top) lies on `Plane.TOP` at z = 0 and the part extends
+toward -Z. Revolved profiles are drawn on `Plane.FRONT` with sketch x as radius
+and sketch y as the axial coordinate; the first live task measures whether
+sketch y on `Plane.FRONT` points along +Z or -Z and records it as `AXIAL_SIGN`.
+
 Every builder follows these steps and saves `stdparts\<stem>.par`:
 
 1. **Main body.** Draw a counter-clockwise half profile on `Plane.FRONT` and
@@ -99,30 +108,45 @@ Every builder follows these steps and saves `stdparts\<stem>.par`:
    properties `Standard`, `Size`, `Length`, `pysolidedge.stdparts.version`,
    material steel at 7850 kg/m³.
 
-Pins: ISO 8734 is a revolve with a chamfer on one end and a radius on the other.
-ISO 1234 is simplified: a half-round wire swept along the bent path, with no eye
-loop.
+Pins: ISO 8734 is a revolve of one half profile with a chamfer at one end and
+an arc (end radius) at the other. ISO 1234 is simplified: the two half-round
+legs are one cylinder of the wire diameter, and the eye is a torus of outer
+diameter `c` (head diameter from the table) and tube diameter `d/2`, revolved on
+`Plane.RIGHT`.
 
 On any feature failure the builder closes the document without saving and
 raises `StandardPartBuildError(spec, feature)`. No partial file is left behind.
 
-Known risk: the exact `HelixCutouts.AddFinite` signature on SE 2025 is not yet
-confirmed. The first builder task checks it on the user's install, using the
-`solidedge` MCP server's `create_helix_cutout` as a working example.
+`HelixCutouts.AddFinite` on SE 2025 (read from the installed type library):
+`AddFinite(HelixAxis, AxisStart, NumCrossSections, CrossSectionArray,
+ProfileSide, Height, Pitch, NumberOfTurns, HelixDir, [optional taper args])`.
+`AxisStart` takes `igStart = 29` / `igEnd = 30`. The value of `HelixDir` for a
+right-hand thread is checked by a live test in the thread task.
 
 ## Library provider
 
-**Check first (task 1 of the plan).** On the user's SE 2025 install, find out:
+**Findings (checked on the user's SE 2025 install, 2026-12-05):**
 
-1. Where the Standard Parts configuration is (config file pointing at the parts
-   database and the library `.par` folder).
-2. How to map an ISO spec to a database entry (standard, size, length).
-3. Whether a supported COM entry point can *generate* a part that the library
-   folder does not have yet.
+1. Standard Parts is installed (`Program\StdParts\StdParts.exe`) and exposes a
+   COM class `CADTeam.SMAP.PFCOM.PFCOM` (type libraries `PFCOM.tlb` and
+   `StdParts.tlb`). It has `LoadSettings(SMAPFolder)`, `Init(createDatabase)`,
+   `SelectFromAppDB(SQL)`, `GetDocByID(id)`, `IsStandardPart(path)`,
+   `GeneratePart(partID, CADVisible, cad, DisplayPropertyDialog)`, and the
+   settings properties `DBServer`, `DBName`, `SMAPFolder`, `StandardFolder`.
+2. No parts database is configured on this machine: `DBServer` is empty and
+   `DBName`, `SMAPFolder` and `StandardFolder` are `None` (registry
+   `HKLM\SOFTWARE\Siemens\Standard Parts` holds only `DBType = 3`). So the
+   database schema needed to map an ISO spec to a `partID` cannot be read here.
+3. Generating parts through COM *is* supported (`GeneratePart`), but needs a
+   configured database.
 
-Record the answers in this spec before implementing the provider.
+Decision for v1: ship `LibraryProvider` with real availability detection (the
+COM class can be created and `StandardFolder` is set after `LoadSettings`), and
+`find`/`make` that return `None`. Implementing `find` (SQL lookup) and `make`
+(`GeneratePart`) is a follow-up once a machine with a configured database is
+available.
 
-Behavior, whatever the check finds:
+Behavior:
 
 - `find(spec)` returns the existing library `.par`, never copied into
   `stdparts\`, so the part identity in the library or PDM stays intact.
@@ -131,16 +155,19 @@ Behavior, whatever the check finds:
   once at debug level and skips the provider.
 - If the check finds nothing usable, the provider ships as a stub (`find` → `None`)
   with the same interface.
-- A provider-side table maps each spec class to the library's naming (e.g. ISO
-  4762 ↔ "DIN 912 / ISO 4762").
+- Follow-up, not v1: a provider-side table mapping each spec class to the
+  library's naming (e.g. ISO 4762 ↔ "DIN 912 / ISO 4762") for the SQL lookup.
 
 ## Caching
 
-- The file name is `<stem>.par`, e.g. `ISO4762_M8x30.par`.
-- The custom property `pysolidedge.stdparts.version` holds the builder version.
-  A cached file with an older version is not overwritten: the new build is saved
-  as `<stem>_v<N>.par`, so existing assembly references keep working.
-- `rebuild=True` forces a new build under that versioned name.
+- `BUILDER_VERSION` (an int in `builders.py`) starts at 1. Files built by
+  version 1 are named `<stem>.par`, e.g. `ISO4762_M8x30.par`; files built by a
+  later version N are named `<stem>_v<N>.par`. The cache check is just "does the
+  file for the current version exist", so a builder change never overwrites a
+  file that existing assemblies reference.
+- The custom property `pysolidedge.stdparts.version` also records the version
+  inside the file.
+- `rebuild=True` rebuilds the current-version file in place.
 - Builds use the caller's `SolidEdge` session. Unattended jobs pass a hidden
   session from `launch(visible=False)`. Nothing calls `quit()`.
 
