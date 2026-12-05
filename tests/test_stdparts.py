@@ -11,7 +11,7 @@ from pysolidedge.exceptions import (
     StandardPartError,
     UnknownStandardError,
 )
-from pysolidedge.stdparts import tables
+from pysolidedge.stdparts import ISO1234, ISO4032, ISO4762, ISO7089, ISO8734, specs, tables
 
 FASTENER_TABLES = {
     "ISO4762": tables.ISO4762,
@@ -91,3 +91,74 @@ def test_geometry_is_buildable() -> None:
         assert row["d1"] < row["d2"], size
     for size, row in tables.ISO1234.items():
         assert row["dw"] < row["c"], size  # eye is wider than the wire
+
+
+# --------------------------------------------------------------------- specs
+def test_spec_names_and_dimensions() -> None:
+    screw = ISO4762("M8", 30)
+    assert screw.stem == "ISO4762_M8x30"
+    assert screw.label == "M8x30"
+    assert screw.standard_label == "ISO 4762"
+    assert screw.title == "Socket head cap screw ISO 4762 M8x30"
+    assert screw.dims["dk"] == 13
+    assert screw.nominal_diameter == 8
+    assert screw.pitch == 1.25
+
+
+def test_specs_without_length_and_pins() -> None:
+    assert ISO4032("M8").stem == "ISO4032_M8"
+    assert ISO7089("M10").title == "Plain washer ISO 7089 M10"
+    pin = ISO8734("6", 20)
+    assert pin.stem == "ISO8734_6x20" and pin.nominal_diameter == 6 and pin.pitch is None
+    assert ISO1234("3.2", 20).stem == "ISO1234_3.2x20"
+
+
+def test_size_is_normalized() -> None:
+    assert ISO4762("m8", 30.0) == ISO4762("M8", 30)
+
+
+def test_invalid_size_lists_valid_sizes() -> None:
+    with pytest.raises(InvalidSizeError, match=r"ISO 4762 has no size 'M7'.*M2, M2\.5"):
+        ISO4762("M7", 30)
+
+
+def test_invalid_length_lists_valid_lengths() -> None:
+    with pytest.raises(InvalidSizeError, match=r"ISO 4762 M8 has no length 31.*12, 16, 20"):
+        ISO4762("M8", 31)
+
+
+def test_length_rules() -> None:
+    with pytest.raises(InvalidSizeError, match="needs a length"):
+        ISO4762("M8")
+    with pytest.raises(InvalidSizeError, match="has no length"):
+        ISO4032("M8", 10)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("ISO4762 M8x30", ISO4762("M8", 30)),
+        ("iso 4762 m8 x 30", ISO4762("M8", 30)),
+        ("ISO4032 M8", ISO4032("M8")),
+        ("ISO8734 6x20", ISO8734("6", 20)),
+        ("ISO1234 3.2x20", ISO1234("3.2", 20)),
+    ],
+)
+def test_parse(text: str, expected: specs.FastenerSpec) -> None:
+    assert specs.parse(text) == expected
+
+
+def test_parse_unknown_standard_lists_supported() -> None:
+    with pytest.raises(UnknownStandardError, match="ISO1234, ISO4017, ISO4026"):
+        specs.parse("DIN912 M8x30")
+
+
+def test_parse_garbage() -> None:
+    with pytest.raises(UnknownStandardError, match="Cannot read"):
+        specs.parse("eight millimeter bolt")
+
+
+def test_as_spec_passes_specs_through() -> None:
+    spec = ISO4032("M8")
+    assert specs.as_spec(spec) is spec
+    assert specs.as_spec("ISO4032 M8") == spec
