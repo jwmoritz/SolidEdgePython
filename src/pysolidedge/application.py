@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from .assembly import AssemblyDocument
     from .draft import DraftDocument
     from .part import PartDocument, SheetMetalDocument
+    from .stdparts import StandardParts
 
 
 class SolidEdge(ComObject):
@@ -215,6 +216,15 @@ class SolidEdge(ComObject):
     def close_all(self, *, save: bool = False) -> None:
         for doc in self.documents:
             doc.close(save=save)
+
+    def standard_parts(self, project: Document | str | os.PathLike[str]) -> StandardParts:
+        """Standard parts for ``project`` (a saved document or a folder).
+
+        Built parts are cached in ``<project folder>/stdparts``.
+        """
+        from .stdparts import StandardParts
+
+        return StandardParts(self, project)
 
     def __repr__(self) -> str:
         try:

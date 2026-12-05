@@ -1193,7 +1193,7 @@ and add this method after `close_all`:
     def standard_parts(self, project: Document | str | os.PathLike[str]) -> StandardParts:
         """Standard parts for ``project`` (a saved document or a folder).
 
-        Built parts are cached in ``<project folder>\\stdparts``.
+        Built parts are cached in ``<project folder>/stdparts``.
         """
         from .stdparts import StandardParts
 

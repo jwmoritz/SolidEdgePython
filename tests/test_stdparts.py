@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import logging
+from pathlib import Path
+
 import pytest
 
 from pysolidedge.exceptions import (
@@ -11,7 +14,18 @@ from pysolidedge.exceptions import (
     StandardPartError,
     UnknownStandardError,
 )
-from pysolidedge.stdparts import ISO1234, ISO4032, ISO4762, ISO7089, ISO8734, specs, tables
+from pysolidedge.stdparts import (
+    ISO1234,
+    ISO4032,
+    ISO4762,
+    ISO7089,
+    ISO8734,
+    StandardParts,
+    builders,
+    providers,
+    specs,
+    tables,
+)
 
 FASTENER_TABLES = {
     "ISO4762": tables.ISO4762,
@@ -162,3 +176,177 @@ def test_as_spec_passes_specs_through() -> None:
     spec = ISO4032("M8")
     assert specs.as_spec(spec) is spec
     assert specs.as_spec("ISO4032 M8") == spec
+
+
+class FakeLibrary:
+    name = "library"
+
+    def __init__(self, available: bool = True, found: Path | None = None,
+                 error: Exception | None = None) -> None:
+        self._available = available
+        self.found = found
+        self.error = error
+        self.calls: list[str] = []
+
+    def available(self) -> bool:
+        return self._available
+
+    def find(self, spec):
+        self.calls.append(spec.stem)
+        if self.error:
+            raise self.error
+        return self.found
+
+    def make(self, spec, folder):
+        return None
+
+
+class FakeBuiltin:
+    name = "builtin"
+
+    def __init__(self) -> None:
+        self.built: list[str] = []
+
+    def available(self) -> bool:
+        return True
+
+    def find(self, spec):
+        return None
+
+    def path_for(self, spec, folder: Path) -> Path:
+        return folder / providers.file_name(spec)
+
+    def make(self, spec, folder: Path) -> Path:
+        self.built.append(spec.stem)
+        folder.mkdir(parents=True, exist_ok=True)
+        path = self.path_for(spec, folder)
+        path.write_text("part")
+        return path
+
+
+def resolver(tmp_path: Path, library: FakeLibrary | None = None) -> tuple[StandardParts, FakeBuiltin]:
+    builtin = FakeBuiltin()
+    return StandardParts(None, tmp_path, library=library or FakeLibrary(available=False),
+                         builtin=builtin), builtin
+
+
+# ------------------------------------------------------------------ resolver
+def test_file_name_carries_builder_version() -> None:
+    spec = ISO4762("M8", 30)
+    assert builders.BUILDER_VERSION == 1
+    assert providers.file_name(spec) == "ISO4762_M8x30.par"
+    assert providers.file_name(spec, version=2) == "ISO4762_M8x30_v2.par"
+
+
+def test_cache_folder_is_project_stdparts(tmp_path: Path) -> None:
+    std, _ = resolver(tmp_path)
+    assert std.folder == tmp_path / "stdparts"
+
+
+def test_project_document_uses_its_folder(tmp_path: Path) -> None:
+    class Doc:
+        path = tmp_path / "frame.asm"
+
+    std = StandardParts(None, Doc(), library=FakeLibrary(False), builtin=FakeBuiltin())
+    assert std.folder == tmp_path / "stdparts"
+
+
+def test_unsaved_project_document_is_rejected() -> None:
+    class Doc:
+        path = None
+
+    with pytest.raises(StandardPartError, match="Save the document"):
+        StandardParts(None, Doc(), library=FakeLibrary(False), builtin=FakeBuiltin())
+
+
+def test_library_part_wins_and_is_not_copied(tmp_path: Path) -> None:
+    library_file = tmp_path / "lib" / "ISO 4762 M8x30.par"
+    std, builtin = resolver(tmp_path, FakeLibrary(found=library_file))
+    assert std.get("ISO4762 M8x30") == library_file
+    assert builtin.built == []
+    assert not (tmp_path / "stdparts").exists()
+
+
+def test_builds_once_then_uses_cache(tmp_path: Path) -> None:
+    std, builtin = resolver(tmp_path)
+    first = std.get("ISO4762 M8x30")
+    second = std.get(ISO4762("M8", 30))
+    assert first == second == tmp_path / "stdparts" / "ISO4762_M8x30.par"
+    assert builtin.built == ["ISO4762_M8x30"]
+
+
+def test_rebuild_forces_new_build(tmp_path: Path) -> None:
+    std, builtin = resolver(tmp_path)
+    std.get("ISO4032 M8")
+    std.get("ISO4032 M8", rebuild=True)
+    assert builtin.built == ["ISO4032_M8", "ISO4032_M8"]
+
+
+def test_source_builtin_skips_library(tmp_path: Path) -> None:
+    library = FakeLibrary(found=tmp_path / "lib.par")
+    std, builtin = resolver(tmp_path, library)
+    std.get("ISO4032 M8", source="builtin")
+    assert library.calls == [] and builtin.built == ["ISO4032_M8"]
+
+
+def test_source_library_raises_when_unavailable(tmp_path: Path) -> None:
+    std, builtin = resolver(tmp_path, FakeLibrary(available=False))
+    with pytest.raises(StandardPartError, match="not available"):
+        std.get("ISO4032 M8", source="library")
+    assert builtin.built == []
+
+
+def test_source_library_raises_when_part_missing(tmp_path: Path) -> None:
+    std, _ = resolver(tmp_path, FakeLibrary(found=None))
+    with pytest.raises(StandardPartError, match="not in the Solid Edge Standard Parts library"):
+        std.get("ISO4032 M8", source="library")
+
+
+def test_library_error_falls_back_with_warning(tmp_path: Path, caplog) -> None:
+    std, builtin = resolver(tmp_path, FakeLibrary(error=RuntimeError("database offline")))
+    with caplog.at_level(logging.WARNING, logger="pysolidedge.stdparts"):
+        std.get("ISO4032 M8")
+    assert builtin.built == ["ISO4032_M8"]
+    assert "database offline" in caplog.text
+
+
+def test_library_error_reraised_for_source_library(tmp_path: Path) -> None:
+    std, _ = resolver(tmp_path, FakeLibrary(error=RuntimeError("database offline")))
+    with pytest.raises(RuntimeError, match="database offline"):
+        std.get("ISO4032 M8", source="library")
+
+
+def test_unknown_source(tmp_path: Path) -> None:
+    std, _ = resolver(tmp_path)
+    with pytest.raises(ValueError, match="source"):
+        std.get("ISO4032 M8", source="web")
+
+
+def test_place_adds_resolved_file(tmp_path: Path) -> None:
+    std, _ = resolver(tmp_path)
+
+    class Assembly:
+        def __init__(self) -> None:
+            self.added: list[tuple] = []
+
+        def add(self, path, origin=None, angles=(0.0, 0.0, 0.0)):
+            self.added.append((Path(path), origin, angles))
+            return "occurrence"
+
+    asm = Assembly()
+    assert std.place(asm, "ISO4032 M8", origin=(0.0, 0.0, 0.01)) == "occurrence"
+    assert asm.added == [(tmp_path / "stdparts" / "ISO4032_M8.par", (0.0, 0.0, 0.01), (0.0, 0.0, 0.0))]
+
+
+def test_build_rejects_unregistered_standard() -> None:
+    saved = dict(builders.BUILDERS)
+    builders.BUILDERS.clear()
+    try:
+        with pytest.raises(StandardPartBuildError, match="no built-in builder"):
+            builders.build(None, ISO4032("M8"))
+    finally:
+        builders.BUILDERS.update(saved)
+
+
+def test_library_stub_is_unavailable() -> None:
+    assert providers.LibraryProvider().available() is False
