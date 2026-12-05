@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Standard parts: `SolidEdge.standard_parts(project)` resolves metric ISO 4762, 4017, 4026, 4032,
+  7089, 8734 and 1234 parts, M2–M24 coarse, built with modeled ISO 68-1 threads and cached in the
+  project's `stdparts\` folder. Detects the Siemens Standard Parts library (lookup is a follow-up).
+- `PartDocument.thread()`: helical ISO 68-1 thread cutout, external or internal.
+- `PartDocument.bounding_box()` is now exact (`GetExactRange`). `GetRange` overestimated it by
+  up to half a millimeter around spline faces such as threads.
+
 ## 0.1.0 (2026-12-05)
 
 First release.

@@ -99,6 +99,34 @@ part.com.Models.Item(1).Holes          # explicit
 part.RefPlanes.Count                   # attributes the wrapper doesn't define fall through to .com
 ```
 
+## Standard parts
+
+Metric ISO screws, nuts, washers and pins, M2–M24 coarse thread:
+
+```python
+with SolidEdge.connect() as se:
+    asm = se.open("C:/proj/frame.asm")
+    std = se.standard_parts(project=asm)          # parts cached in C:/proj/stdparts/
+    std.place(asm, "ISO4762 M8x30")               # socket head cap screw
+    std.place(asm, "ISO4032 M8", origin=(0, 0, -0.03))
+    path = std.get("ISO7089 M8")                  # just the .par path
+```
+
+| Standard | Part | Spec example |
+|---|---|---|
+| ISO 4762 | Socket head cap screw | `ISO4762 M8x30` |
+| ISO 4017 | Hex head screw (fully threaded) | `ISO4017 M8x30` |
+| ISO 4026 | Set screw, flat point | `ISO4026 M8x12` |
+| ISO 4032 | Hex nut | `ISO4032 M8` |
+| ISO 7089 | Plain washer | `ISO7089 M8` |
+| ISO 8734 | Dowel pin | `ISO8734 6x20` |
+| ISO 1234 | Split pin (simplified) | `ISO1234 3.2x20` |
+
+Sizes and lengths are in millimeters in spec strings. pysolidedge first asks the Siemens Standard
+Parts library. Library lookup isn't implemented yet, so today every part is modeled by pysolidedge,
+with a true helical thread, and saved once per project. Pass `source="builtin"` or
+`source="library"` to choose explicitly, and `rebuild=True` to rebuild a cached part.
+
 ## Things worth knowing
 
 * **Ordered mode.** `new_part()` switches the document to ordered modeling, because the

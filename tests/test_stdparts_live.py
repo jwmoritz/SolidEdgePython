@@ -15,7 +15,7 @@ import pytest
 
 from pysolidedge import Plane, Side, SolidEdge, constants
 from pysolidedge.part import thread_depth
-from pysolidedge.stdparts import StandardParts, parse
+from pysolidedge.stdparts import LibraryProvider, StandardParts, parse
 from pysolidedge.units import mm
 
 from . import stdparts_expect as expect
@@ -159,3 +159,28 @@ def test_dowel_pin(se: SolidEdge, std: StandardParts, text: str) -> None:
 @pytest.mark.parametrize("text", ["ISO1234 3.2x20", "ISO1234 8x63"])
 def test_split_pin(se: SolidEdge, std: StandardParts, text: str) -> None:
     check_built(se, std, text, expect.iso1234)
+
+
+def test_library_detection_runs() -> None:
+    """On the dev machine no database is configured (see spec findings)."""
+    available = LibraryProvider().available()
+    assert isinstance(available, bool)
+    if available:
+        pytest.skip("Standard Parts database configured here; find/make are a follow-up")
+
+
+def test_place_into_assembly_reuses_cached_parts(se: SolidEdge, tmp_path: Path) -> None:
+    std = se.standard_parts(project=tmp_path)
+    asm = se.new_assembly()
+    try:
+        std.place(asm, "ISO4762 M8x30")
+        std.place(asm, "ISO4762 M8x30", origin=(mm(20), 0.0, 0.0))
+        std.place(asm, "ISO7089 M8", origin=(0.0, 0.0, -mm(8)))
+        std.place(asm, "ISO4032 M8", origin=(0.0, 0.0, -mm(30)))
+        counts = {Path(name).name: n for name, n in asm.bill_of_materials().items()}
+        assert counts == {"ISO4762_M8x30.par": 2, "ISO7089_M8.par": 1, "ISO4032_M8.par": 1}
+        assert sorted(p.name for p in std.folder.iterdir()) == [
+            "ISO4032_M8.par", "ISO4762_M8x30.par", "ISO7089_M8.par",
+        ]
+    finally:
+        asm.close()
