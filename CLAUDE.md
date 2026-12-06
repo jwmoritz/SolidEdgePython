@@ -1,0 +1,4 @@
+- Run tests with `python -m pytest`; integration tests need `$env:PYSOLIDEDGE_LIVE = "1"`.
+- Draw hand-built sketch loops counter-clockwise, since Solid Edge keeps the inside of clockwise loops.
+- Do not call `quit()` on an attached Solid Edge session, since it closes the user's open documents.
+- Use `launch(visible=False)` for unattended batch jobs so the user's open session is untouched.
